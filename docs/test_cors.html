@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <title>Проверка CORS</title>
+    <style>
+      body { font: 16px sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      button { font: inherit; padding: 8px 16px; margin-right: 8px; }
+      pre { background: #f3f3f3; padding: 16px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Проверка CORS</h1>
+    <p>Страница открыта на другом порту и обращается к API на порту 8000.</p>
+    <button id="get">GET</button>
+    <button id="post">POST</button>
+    <pre id="result">Нажмите кнопку</pre>
+    <script>
+      const api = "http://localhost:8000";
+      const result = document.getElementById("result");
+
+      async function send(path, options) {
+        try {
+          const response = await fetch(api + path, options);
+          const data = await response.json();
+          result.textContent = response.status + "\n" + JSON.stringify(data, null, 2);
+        } catch (error) {
+          result.textContent = "Браузер не получил ответ (CORS или сервер выключен): " + error;
+        }
+      }
+
+      document.getElementById("get").onclick = () => send("/publications/");
+      document.getElementById("post").onclick = () =>
+        send("/items/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "Стикер", price: 100, tax: 20 }),
+        });
+    </script>
+  </body>
+</html>
