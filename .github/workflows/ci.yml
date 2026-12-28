@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: black --check app tests migrations seed.py
+      - run: flake8 app tests migrations seed.py
+      - run: pytest --cov=app --cov-report=term-missing --cov-fail-under=70
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Create .env with random secrets
+        run: |
+          echo "SECRET_KEY=$(openssl rand -hex 32)" >> .env
+          echo "POSTGRES_PASSWORD=$(openssl rand -hex 16)" >> .env
+      - name: Start containers with PostgreSQL
+        run: docker compose up --build --detach --wait --wait-timeout 120
+      - name: Check migrations, seed and search
+        run: |
+          docker compose exec -T api alembic check
+          docker compose exec -T api python seed.py > /dev/null
+          curl --fail --silent --get localhost:8000/publications/search \
+            --data-urlencode "q=интенсивы" | grep "Анонс интенсива"
+      - if: failure()
+        run: docker compose logs
