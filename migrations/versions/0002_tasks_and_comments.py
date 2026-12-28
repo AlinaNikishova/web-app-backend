@@ -49,9 +49,7 @@ def upgrade() -> None:
             sa.ForeignKey("publications.id", ondelete="CASCADE"),
             nullable=False,
         ),
-        sa.Column(
-            "author_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False
-        ),
+        sa.Column("author_id", sa.Integer(), sa.ForeignKey("users.id"), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )
     op.create_index("ix_comments_publication_id", "comments", ["publication_id"])

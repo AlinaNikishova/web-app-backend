@@ -1,50 +1,76 @@
 """Точка входа приложения POSTER."""
 
-import os
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
 
-from dotenv import load_dotenv
-from fastapi import FastAPI
-from pydantic import BaseModel
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 
-from app.team import TEAM
+from app import background, config
+from app.routers import basic, publications, reports, tasks, users
 
-load_dotenv()
-APP_NAME = os.getenv("APP_NAME", "POSTER API")
-
-app = FastAPI(title=APP_NAME, version="0.2.0")
-
-
-class Item(BaseModel):
-    name: str
-    price: float
-    tax: float | None = None
+logging.basicConfig(
+    level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+)
+logger = logging.getLogger("poster")
 
 
-@app.get("/")
-def read_root():
-    return {"message": "Hello World"}
+async def clean_reports_daily():
+    while True:
+        try:
+            removed = await asyncio.to_thread(background.clean_old_reports)
+            logger.info("Очистка отчётов: удалено %s", removed)
+        except OSError:
+            logger.exception("Не удалось очистить старые отчёты")
+        await asyncio.sleep(24 * 60 * 60)
 
 
-@app.get("/about")
-def about():
-    return TEAM
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    cleaner = asyncio.create_task(clean_reports_daily())
+    yield
+    cleaner.cancel()
 
 
-@app.get("/status")
-def status():
-    return {"status": "ok", "app_name": APP_NAME}
+app = FastAPI(
+    title=config.APP_NAME,
+    version="1.0.0",
+    description=(
+        "Контент-план, задачи и правки медиаотдела IT-сообщества.\n\n"
+        "Чтобы проверить закрытые методы: зарегистрируйтесь через "
+        "**POST /users/**, нажмите **Authorize** и введите логин и пароль.\n\n"
+        "Роли: `user` исполнитель, `moderator` SMM-редактор, "
+        "`admin` руководитель медиаотдела."
+    ),
+    lifespan=lifespan,
+)
 
 
-@app.get("/items/{item_id}")
-def read_item(item_id: int):
-    return {"item_id": item_id}
+@app.middleware("http")
+async def log_requests(request: Request, call_next):
+    started = time.perf_counter()
+    response = await call_next(request)
+    logger.info(
+        "%s %s -> %s, %.0f мс",
+        request.method,
+        request.url.path,
+        response.status_code,
+        (time.perf_counter() - started) * 1000,
+    )
+    return response
 
 
-@app.post("/items/")
-def create_item(item: Item):
-    return {**item.model_dump(), "total": item.price + (item.tax or 0)}
+# Последний добавленный слой оказывается внешним и первым получает запрос,
+# поэтому CORS добавляем после остальных middleware.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.CORS_ORIGINS,
+    allow_credentials="*" not in config.CORS_ORIGINS,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
-
-@app.get("/users/")
-def read_users(name: str | None = None, age: int | None = None):
-    return {"name": name, "age": age, "app_name": APP_NAME}
+for module in (basic, users, publications, tasks, reports):
+    app.include_router(module.router)
